@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,8 +38,11 @@ GROUPS = (
     (
         "mailbox",
         "Opt-out mailbox",
-        "Removal emails are sent from here and replies are read from here. Create a mailbox "
-        "for this job; never use your main account. Most providers need an app password.",
+        "Removal emails are sent from here and replies are read from here. Use a mailbox or "
+        "address made for this job, never your main address. Most providers need an app "
+        "password. For Proton Mail, set the provider to proton-bridge and point the servers "
+        "at Proton Mail Bridge; only mail to the opt-out address is read, and nothing in the "
+        "mailbox is changed or marked read.",
     ),
     (
         "breaches",
@@ -61,6 +65,14 @@ GROUPS = (
 )
 
 FIELDS: tuple[Field, ...] = (
+    Field(
+        "UNLIST_MAIL_PROVIDER",
+        "Mail provider",
+        "mailbox",
+        placeholder="proton-bridge",
+        help="Leave empty for an ordinary provider. proton-bridge: Proton Mail through Bridge "
+        "(ports 1025 and 1143, its certificate pinned).",
+    ),
     Field("UNLIST_SMTP_HOST", "Outgoing server (SMTP)", "mailbox", placeholder="smtp.example.com"),
     Field(
         "UNLIST_SMTP_PORT",
@@ -99,7 +111,29 @@ FIELDS: tuple[Field, ...] = (
     ),
     Field("UNLIST_IMAP_HOST", "Incoming server (IMAP)", "mailbox", placeholder="imap.example.com"),
     Field("UNLIST_IMAP_PORT", "IMAP port", "mailbox", kind="number", placeholder="993"),
-    Field("UNLIST_IMAP_FOLDER", "Folder to read", "mailbox", placeholder="INBOX"),
+    Field(
+        "UNLIST_IMAP_FOLDER",
+        "Folders to read",
+        "mailbox",
+        placeholder="INBOX",
+        help="Separate several with commas. Proton default: INBOX, Spam.",
+    ),
+    Field(
+        "UNLIST_WATCH_ADDRESS",
+        "Only read mail to",
+        "mailbox",
+        kind="email",
+        help="For a mailbox that also holds other mail. With proton-bridge it defaults to the "
+        "From address.",
+    ),
+    Field(
+        "UNLIST_BRIDGE_CERT_SHA256",
+        "Pinned Bridge certificate",
+        "mailbox",
+        placeholder="set by the mailbox check",
+        help="SHA-256 of Bridge's certificate. The first mailbox check fills it in; clear it "
+        "only if you reinstalled Bridge.",
+    ),
     Field(
         "UNLIST_IMAP_USER",
         "IMAP user",
@@ -250,6 +284,18 @@ def validate(name: str, value: str) -> str:
         return str(number)
     if field.kind == "email" and ("@" not in value or " " in value):
         raise SettingsError(f"{field.label}: {value!r} is not an email address")
+    if name == "UNLIST_MAIL_PROVIDER":
+        from unlist.requests.mailtls import PROVIDERS
+
+        value = value.lower()
+        if value not in PROVIDERS:
+            raise SettingsError(f"{field.label}: leave it empty or write proton-bridge")
+    if name == "UNLIST_BRIDGE_CERT_SHA256":
+        from unlist.requests.mailtls import normalise_fingerprint
+
+        value = normalise_fingerprint(value)
+        if not re.fullmatch(r"[0-9a-f]{64}", value):
+            raise SettingsError(f"{field.label}: a SHA-256 fingerprint is 64 hex digits")
     if name.endswith("_HOST") and (" " in value or "/" in value):
         raise SettingsError(f"{field.label}: give the server name only, such as smtp.example.com")
     return value
@@ -311,12 +357,31 @@ def describe() -> list[FieldState]:
 # connection checks ----------------------------------------------------------------------
 
 
+def _pin_first(check):
+    """Run a mailbox check; for Proton Mail Bridge with no certificate pinned yet, pin the
+    one the server shows and check again. The person started the check from their own
+    Settings page and the link to Bridge runs over Tailscale, so the first certificate seen
+    is the one to trust. A certificate that differs from a saved pin is never replaced."""
+    from unlist.requests.mailtls import PinError, pinned_fingerprint
+
+    try:
+        return check()
+    except PinError as exc:
+        if pinned_fingerprint() or not exc.seen or is_overridden("UNLIST_BRIDGE_CERT_SHA256"):
+            return False, str(exc)
+        save({"UNLIST_BRIDGE_CERT_SHA256": exc.seen})
+        ok, message = check()
+        if ok:
+            message += f" Pinned Bridge's certificate, SHA-256 {exc.seen}."
+        return ok, message
+
+
 def check_smtp(timeout: float = 15.0) -> tuple[bool, str]:
     """Sign in to the outgoing server and leave. No message is sent."""
     import smtplib
-    import ssl
 
-    from unlist.requests.mailer import ConfigError, SmtpSettings
+    from unlist.requests.mailer import ConfigError, SmtpSettings, connect
+    from unlist.requests.mailtls import PinError
 
     try:
         s = SmtpSettings.from_env()
@@ -324,60 +389,60 @@ def check_smtp(timeout: float = 15.0) -> tuple[bool, str]:
         return False, str(exc)
     if s is None:
         return False, "Fill in the outgoing server, the mailbox address and the password first."
-    ctx = ssl.create_default_context()
-    try:
-        if s.port == 465:
-            smtp: smtplib.SMTP = smtplib.SMTP_SSL(s.host, s.port, context=ctx, timeout=timeout)
-        else:
-            smtp = smtplib.SMTP(s.host, s.port, timeout=timeout)
+
+    def attempt() -> tuple[bool, str]:
         try:
-            if s.port != 465:
-                smtp.ehlo()
-                smtp.starttls(context=ctx)
-                smtp.ehlo()
-            smtp.login(s.user, s.password)
-        finally:
+            smtp = connect(s, timeout=timeout)
             with contextlib.suppress(smtplib.SMTPException, OSError):
                 smtp.quit()
-    except smtplib.SMTPAuthenticationError:
-        return False, f"{s.host} refused the sign-in. Check the address and the app password."
-    except (smtplib.SMTPException, OSError) as exc:
-        return False, f"Could not reach {s.host}:{s.port}: {_short(exc)}"
-    return True, f"Signed in to {s.host} as {s.user}. Nothing was sent."
+        except PinError:
+            raise
+        except smtplib.SMTPAuthenticationError:
+            return False, f"{s.host} refused the sign-in. Check the address and the password."
+        except (smtplib.SMTPException, OSError) as exc:
+            return False, f"Could not reach {s.host}:{s.port}: {_short(exc)}"
+        return True, f"Signed in to {s.host} as {s.user}. Nothing was sent."
+
+    return _pin_first(attempt)
 
 
 def check_imap(timeout: float = 15.0) -> tuple[bool, str]:
-    """Sign in to the incoming server and open the folder read-only."""
+    """Sign in to the incoming server and open each folder read-only."""
     import imaplib
-    import ssl
 
-    from unlist.requests.inbox import ImapSettings
+    from unlist.requests import inbox
     from unlist.requests.mailer import ConfigError
+    from unlist.requests.mailtls import PinError
 
     try:
-        s = ImapSettings.from_env()
+        s = inbox.ImapSettings.from_env()
     except ConfigError as exc:
         return False, str(exc)
     if s is None:
         return False, "Fill in the incoming server, the mailbox address and the password first."
-    try:
-        box = imaplib.IMAP4_SSL(
-            s.host, s.port, ssl_context=ssl.create_default_context(), timeout=timeout
-        )
+
+    def attempt() -> tuple[bool, str]:
         try:
-            box.login(s.user, s.password)
-            status, data = box.select(s.folder, readonly=True)
-            if status != "OK":
-                return False, f"Signed in, but the folder {s.folder!r} could not be opened."
-            count = data[0].decode("ascii", "replace") if data and data[0] else "?"
-        finally:
-            with contextlib.suppress(imaplib.IMAP4.error, OSError):
-                box.logout()
-    except imaplib.IMAP4.error as exc:
-        return False, f"{s.host} refused the sign-in: {_short(exc)}"
-    except OSError as exc:
-        return False, f"Could not reach {s.host}:{s.port}: {_short(exc)}"
-    return True, f"Signed in to {s.host}; {s.folder} holds {count} message(s). Nothing was changed."
+            with inbox.ImapInbox(s, timeout=timeout) as box:
+                opened = [f for f in s.folders if box.open_folder(f) is not None]
+                problems = list(box.problems)
+        except PinError:
+            raise
+        except imaplib.IMAP4.error as exc:
+            return False, f"{s.host} refused the sign-in: {_short(exc)}"
+        except OSError as exc:
+            return False, f"Could not reach {s.host}:{s.port}: {_short(exc)}"
+        if not opened:
+            return False, "Signed in, but " + "; ".join(problems)
+        watching = f" Only mail to {s.watch} is read." if s.watch else ""
+        absent = [f for f in s.folders if f not in opened]
+        missing = f" Not found: {', '.join(absent)}." if absent else ""
+        return True, (
+            f"Signed in to {s.host}; opened {', '.join(opened)}.{missing}{watching} "
+            "Nothing was changed."
+        )
+
+    return _pin_first(attempt)
 
 
 def check_hibp() -> tuple[bool, str]:

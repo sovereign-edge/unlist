@@ -414,19 +414,16 @@ def _job_followups(conn, subjects, s: RunSummary, _browser) -> None:
 
 
 def _job_inbox(conn, _subjects, s: RunSummary, _browser) -> None:
-    from unlist.requests.inbox import ImapInbox, ImapSettings, process_messages
+    from unlist.requests.inbox import ImapSettings, poll
 
     results: list[dict] = []
-    unflagged: list[str] = []
+    problems: list[str] = []
     try:
         settings = ImapSettings.from_env()  # a bad port is this job's problem, not the run's
         if settings is None:
             _done(conn, "inbox", "not configured")
             return
-        with ImapInbox(settings) as inbox:
-            messages = inbox.fetch_unseen()
-            results = process_messages(conn, messages)
-            unflagged = inbox.mark_seen_all([m.uid for m in messages])
+        results, problems = poll(conn, settings)
     except Exception as exc:
         conn.rollback()
         s.problems.append(f"inbox: {exc}")
@@ -435,13 +432,13 @@ def _job_inbox(conn, _subjects, s: RunSummary, _browser) -> None:
         error = ""
     for r in results:
         s.changes.append(f"mail from {r['from']}: {r['kind']}; {r['action']}")
-    s.problems.extend(f"inbox: {u}" for u in unflagged)
+    s.problems.extend(f"inbox: {p}" for p in problems)
     _done(
         conn,
         "inbox",
         error
         or f"{len(results)} message(s)"
-        + (f", {len(unflagged)} could not be marked seen" if unflagged else ""),
+        + (f", {len(problems)} folder problem(s)" if problems else ""),
     )
 
 

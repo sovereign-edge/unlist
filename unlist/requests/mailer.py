@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import os
 import smtplib
-import ssl
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 from unlist import __version__
+from unlist.requests import mailtls
 
 
 class ConfigError(ValueError):
@@ -48,7 +48,9 @@ class SmtpSettings:
             return None
         return cls(
             host=host,
-            port=env_port("UNLIST_SMTP_PORT", 587),
+            port=env_port(
+                "UNLIST_SMTP_PORT", mailtls.BRIDGE_SMTP_PORT if mailtls.is_bridge() else 587
+            ),
             user=user,
             password=password,
             from_address=os.environ.get("UNLIST_FROM_ADDRESS") or user,
@@ -78,17 +80,8 @@ class Mailer:
 
     def send(self, to: str, subject: str, body: str, tag: str) -> str:
         msg = self.build(to, subject, body, tag)
-        ctx = ssl.create_default_context()
-        if self.s.port == 465:
-            smtp: smtplib.SMTP = smtplib.SMTP_SSL(self.s.host, self.s.port, context=ctx, timeout=30)
-        else:
-            smtp = smtplib.SMTP(self.s.host, self.s.port, timeout=30)
+        smtp = connect(self.s, timeout=30)
         try:
-            if self.s.port != 465:
-                smtp.ehlo()
-                smtp.starttls(context=ctx)
-                smtp.ehlo()
-            smtp.login(self.s.user, self.s.password)
             smtp.send_message(msg)
         except BaseException:
             smtp.close()
@@ -100,6 +93,27 @@ class Mailer:
         except (smtplib.SMTPException, OSError):
             smtp.close()
         return msg["Message-ID"]
+
+
+def connect(s: SmtpSettings, timeout: float = 30) -> smtplib.SMTP:
+    """A signed-in SMTP session. Encryption comes first and, for Proton Mail Bridge, the
+    pinned certificate is checked before the password is sent."""
+    ctx = mailtls.context()
+    if s.port == 465:
+        smtp: smtplib.SMTP = smtplib.SMTP_SSL(s.host, s.port, context=ctx, timeout=timeout)
+    else:
+        smtp = smtplib.SMTP(s.host, s.port, timeout=timeout)
+    try:
+        if s.port != 465:
+            smtp.ehlo()
+            smtp.starttls(context=ctx)
+            smtp.ehlo()
+        mailtls.check_pin(getattr(smtp, "sock", None))
+        smtp.login(s.user, s.password)
+    except BaseException:
+        smtp.close()
+        raise
+    return smtp
 
 
 @dataclass

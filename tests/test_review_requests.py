@@ -657,46 +657,51 @@ def test_same_uid_in_another_mailbox_is_a_new_message(conn, data_dir):
 
 class FakeImap:
     made: dict = {}
-    store_status = "OK"
+    selected: list = []
+    stored: list = []
 
     def __init__(self, host, port, **kw):
         FakeImap.made = {"host": host, "port": port, **kw}
+        FakeImap.selected, FakeImap.stored = [], []
+        self.sock = None
 
     def login(self, user, password):
         pass
 
-    def select(self, folder):
+    def select(self, folder, readonly=False):
+        FakeImap.selected.append((folder, readonly))
         return "OK", [b"3"]
 
     def response(self, code):
-        return code, [b"777"]
+        return code, [b"777"] if code == "UIDVALIDITY" else [b"6"]
 
     def uid(self, command, *args):
         if command == "search":
             return "OK", [b"5"]
         if command == "fetch":
+            assert "PEEK" in args[1]  # reading never sets the read flag
             return "OK", [(b"5 (BODY[] {9}", b"From: a@b\r\nSubject: hi\r\n\r\nbody"), b")"]
-        return FakeImap.store_status, [b"[CANNOT] read-only mailbox"]
+        FakeImap.stored.append(command)
+        return "NO", []
 
     def logout(self):
         pass
 
 
-def test_imap_session_is_verified_bounded_and_scoped(monkeypatch):
+def test_imap_session_is_verified_bounded_scoped_and_read_only(monkeypatch):
     monkeypatch.setattr(imaplib, "IMAP4_SSL", FakeImap)
     settings = inbox.ImapSettings("imap.example", 993, "u@example.net", "pw")
     with inbox.ImapInbox(settings) as box:
         ctx = FakeImap.made["ssl_context"]
         assert ctx.check_hostname and ctx.verify_mode.name == "CERT_REQUIRED"
         assert FakeImap.made["timeout"] == inbox.IMAP_TIMEOUT_S
-        (m,) = box.fetch_unseen()
+        (m,), moved = box.fetch_new({})
         assert m.uid == "5" and m.key == "imap.example/u@example.net/INBOX/777/5"
-        box.mark_seen("5")
-        assert box.mark_seen_all(["5"]) == []
-        monkeypatch.setattr(FakeImap, "store_status", "NO")
-        with pytest.raises(RuntimeError, match="refused to mark message 5 seen"):
-            box.mark_seen("5")
-        assert len(box.mark_seen_all(["5", "6"])) == 2
+        assert moved == {"imap.example/u@example.net/INBOX/777": 5}
+        # The cursor is past it, and the server's "5:*" still answering 5 is not news.
+        assert box.fetch_new(moved)[0] == []
+    assert FakeImap.selected and all(ro for _, ro in FakeImap.selected)
+    assert FakeImap.stored == []
 
 
 # letters -----------------------------------------------------------------------------
@@ -817,17 +822,16 @@ def test_bad_mailbox_settings_stay_inside_their_jobs(conn, data_dir, monkeypatch
     assert engine.get(conn, r["id"])["state"] == "approved"
 
 
-def test_inbox_job_reports_messages_it_could_not_flag(conn, data_dir, monkeypatch):
+def test_inbox_job_reads_each_message_once_and_changes_nothing(conn, data_dir, monkeypatch):
     monkeypatch.setenv("UNLIST_NO_NOTIFY", "1")
     make_subject(conn)
     for k, v in {"HOST": "imap.example", "USER": "u@example.net", "PASSWORD": "pw"}.items():
         monkeypatch.setenv(f"UNLIST_IMAP_{k}", v)
     monkeypatch.setattr(imaplib, "IMAP4_SSL", FakeImap)
-    monkeypatch.setattr(FakeImap, "store_status", "NO")
     s = run_due(conn, only={"inbox"}, force=True, use_browser=False)
-    assert any("refused to mark message 5 seen" in p for p in s.problems)
-    assert any("mail from a@b" in c for c in s.changes)
-    # the message is not processed twice while it stays unread
+    assert any("mail from a@b" in c for c in s.changes) and not s.problems
+    assert FakeImap.stored == []
+    # the cursor moved past it, so the next run finds nothing new
     assert not run_due(conn, only={"inbox"}, force=True, use_browser=False).changes
 
 

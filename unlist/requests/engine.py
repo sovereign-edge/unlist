@@ -633,6 +633,9 @@ def send_approved(
         # Delivery is recorded before anything else that can fail, so a problem keeping
         # the sent copy never leaves a delivered request approved and sent a second time.
         mark_sent(conn, rid, "sent", f"to {row['to_address']}; message id {msg_id}")
+        if msg_id:
+            conn.execute("UPDATE requests SET message_id=? WHERE id=?", (str(msg_id), rid))
+            conn.commit()
         detail = f"sent to {row['to_address']}"
         try:
             _store_sent_copy(conn, row)

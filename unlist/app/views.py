@@ -743,7 +743,7 @@ def inbox(request: Request):
 
 @router.post("/inbox/poll")
 def inbox_poll(request: Request):
-    from unlist.requests.inbox import ImapInbox, ImapSettings, process_messages
+    from unlist.requests.inbox import ImapSettings, poll
 
     def job(ctx: JobContext) -> str:
         try:
@@ -754,14 +754,11 @@ def inbox_poll(request: Request):
         if settings is None:
             ctx.log("no mailbox configured: add the incoming server under Settings")
             return "not configured"
-        with ImapInbox(settings) as box:
-            messages = box.fetch_unseen()
-            results = process_messages(ctx.conn, messages)
-            unflagged = box.mark_seen_all([m.uid for m in messages])
+        results, problems = poll(ctx.conn, settings)
         for r in results:
             ctx.log(f"{r['from']}: {r['kind']}; {r['action']}")
-        for line in unflagged:  # processed and recorded, so not replayed; only still unread
-            ctx.log(f"could not mark as read: {line}")
+        for line in problems:
+            ctx.log(line)
         return f"{len(results)} message(s)"
 
     jid = runner(request).submit("poll inbox", job)

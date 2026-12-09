@@ -10,25 +10,28 @@ import json
 import os
 import re
 import sqlite3
-import ssl
 from dataclasses import dataclass, field
+from datetime import timedelta
 from email.header import decode_header, make_header
-from email.utils import parseaddr, parsedate_to_datetime
+from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import SplitResult, urlsplit
 
 from unlist.catalog import Catalog, load_catalog
 from unlist.core.audit import AuditLog
 from unlist.core.fetch import Fetcher
-from unlist.core.timeutil import iso_z, now_iso
-from unlist.requests import engine
+from unlist.core.timeutil import iso_z, now_iso, utcnow
+from unlist.requests import engine, mailtls
 from unlist.requests.mailer import env_port
 from unlist.scanners.evidence import record_fetch
 from unlist.subjects import ConsentError, SubjectRepo
 
 IMAP_TIMEOUT_S = 30
+# The first look at a folder reaches this far back; after that only newer mail is read.
+FIRST_LOOK_DAYS = 30
 
 _TAG = re.compile(r"\[?(UNLIST-[0-9A-F]{6})\]?")
+_MSGID = re.compile(r"<[^<>\s]+>")
 _LINK = re.compile(r"https?://[^\s<>\"')\]]+")
 _VERIFY_PATH = re.compile(
     r"confirm|verif|optout|opt-out|removal|remove|suppress|unsubscribe|token|activate", re.I
@@ -93,6 +96,10 @@ class Message:
     date: str | None
     text: str
     links: list[str] = field(default_factory=list)
+    # Message-IDs named in In-Reply-To and References: the letters this one answers.
+    refs: list[str] = field(default_factory=list)
+    # Every address in To, Cc and Delivered-To, lower case.
+    recipients: list[str] = field(default_factory=list)
     # Where the UID is valid: server, account, folder and UIDVALIDITY. A UID alone repeats
     # across folders and after the server renumbers, so deduplication uses both.
     scope: str = ""
@@ -117,7 +124,15 @@ class ImapSettings:
     port: int
     user: str
     password: str
+    # One folder, or several separated by commas (Proton: "INBOX, Spam").
     folder: str = "INBOX"
+    # When the mailbox also holds other mail (Proton Bridge shows every address of the
+    # account in one inbox), only messages to this address are read.
+    watch: str = ""
+
+    @property
+    def folders(self) -> list[str]:
+        return [f.strip() for f in self.folder.split(",") if f.strip()] or ["INBOX"]
 
     @classmethod
     def from_env(cls) -> ImapSettings | None:
@@ -126,12 +141,17 @@ class ImapSettings:
         password = os.environ.get("UNLIST_IMAP_PASSWORD") or os.environ.get("UNLIST_SMTP_PASSWORD")
         if not (host and user and password):
             return None
+        bridge = mailtls.is_bridge()
+        watch = os.environ.get("UNLIST_WATCH_ADDRESS") or (
+            os.environ.get("UNLIST_FROM_ADDRESS") if bridge else ""
+        )
         return cls(
             host,
-            env_port("UNLIST_IMAP_PORT", 993),
+            env_port("UNLIST_IMAP_PORT", mailtls.BRIDGE_IMAP_PORT if bridge else 993),
             user,
             password,
-            os.environ.get("UNLIST_IMAP_FOLDER") or "INBOX",
+            os.environ.get("UNLIST_IMAP_FOLDER") or ("INBOX, Spam" if bridge else "INBOX"),
+            (watch or "").strip().lower(),
         )
 
 
@@ -201,6 +221,14 @@ def parse_message(uid: str, raw: bytes, scope: str = "") -> Message:
             date = iso_z(parsedate_to_datetime(msg["Date"]))
         except Exception:
             date = None
+    refs = _MSGID.findall(" ".join(_decode(msg.get(h)) for h in ("In-Reply-To", "References")))
+    recipients = [
+        a.lower()
+        for _, a in getaddresses(
+            [_decode(v) for h in ("To", "Cc", "Delivered-To") for v in msg.get_all(h, [])]
+        )
+        if a
+    ]
     return Message(
         uid=uid,
         from_addr=parseaddr(_decode(msg.get("From")))[1].lower(),
@@ -208,6 +236,8 @@ def parse_message(uid: str, raw: bytes, scope: str = "") -> Message:
         date=date,
         text=text,
         links=links,
+        refs=refs,
+        recipients=recipients,
         scope=scope,
     )
 
@@ -222,32 +252,38 @@ def _payload(part) -> str:
 
 
 class ImapInbox:
-    def __init__(self, settings: ImapSettings) -> None:
+    """Read-only view of the opt-out mailbox. Every folder is opened read-only and bodies are
+    fetched with PEEK, so nothing in the mailbox changes, read flags included. New mail is
+    found by UID against a cursor the caller keeps, not by the unread flag: a reply read
+    first in the mail app is still found."""
+
+    def __init__(self, settings: ImapSettings, timeout: float = IMAP_TIMEOUT_S) -> None:
         self.s = settings
-        self._conn: imaplib.IMAP4_SSL | None = None
+        self.timeout = timeout
+        self._conn: imaplib.IMAP4 | None = None
         self._scope = ""
+        self._uidnext = 0
+        self.problems: list[str] = []
 
     def __enter__(self) -> ImapInbox:
         # An explicit context: on Python 3.11 the default one checks neither the
         # certificate nor the host name, and the next thing sent is the password. The
         # timeout bounds the connection and every later read on the socket.
-        self._conn = imaplib.IMAP4_SSL(
-            self.s.host,
-            self.s.port,
-            ssl_context=ssl.create_default_context(),
-            timeout=IMAP_TIMEOUT_S,
-        )
+        ctx = mailtls.context()
+        if mailtls.imap_starttls(self.s.port):
+            self._conn = imaplib.IMAP4(self.s.host, self.s.port, timeout=self.timeout)
+        else:
+            self._conn = imaplib.IMAP4_SSL(
+                self.s.host, self.s.port, ssl_context=ctx, timeout=self.timeout
+            )
         try:
+            if mailtls.imap_starttls(self.s.port):
+                self._conn.starttls(ssl_context=ctx)
+            mailtls.check_pin(getattr(self._conn, "sock", None))
             self._conn.login(self.s.user, self.s.password)
-            status, _ = self._conn.select(self.s.folder)
-            if status != "OK":
-                raise RuntimeError(f"cannot open mailbox folder {self.s.folder!r}")
-            _, data = self._conn.response("UIDVALIDITY")
-            validity = data[0].decode() if data and data[0] else "0"
         except BaseException:
             self.__exit__()
             raise
-        self._scope = f"{self.s.host}/{self.s.user}/{self.s.folder}/{validity}"
         return self
 
     def __exit__(self, *exc) -> None:
@@ -255,39 +291,99 @@ class ImapInbox:
             with contextlib.suppress(Exception):
                 self._conn.logout()
 
-    def fetch_unseen(self, limit: int = 50) -> list[Message]:
+    def open_folder(self, folder: str) -> str | None:
+        """Select a folder read-only; its scope, or None (and a problem noted) if it fails."""
         assert self._conn is not None
-        status, data = self._conn.uid("search", None, "UNSEEN")
+        status, _ = self._conn.select(_quote(folder), readonly=True)
         if status != "OK":
+            self.problems.append(f"cannot open mailbox folder {folder!r}")
+            return None
+        _, data = self._conn.response("UIDVALIDITY")
+        validity = data[0].decode() if data and data[0] else "0"
+        _, data = self._conn.response("UIDNEXT")
+        try:
+            self._uidnext = int(data[0]) if data and data[0] else 0
+        except ValueError:
+            self._uidnext = 0
+        self._scope = f"{self.s.host}/{self.s.user}/{folder}/{validity}"
+        return self._scope
+
+    def _search(self, after: int | None) -> list[int]:
+        assert self._conn is not None
+        if after is not None:
+            criteria = [f"UID {after + 1}:*"]
+        else:
+            since = (utcnow() - timedelta(days=FIRST_LOOK_DAYS)).strftime("%d-%b-%Y")
+            criteria = [f"SINCE {since}"]
+        if self.s.watch:
+            addr = _quote(self.s.watch)
+            criteria.append(f"OR TO {addr} CC {addr}")
+        status, data = self._conn.uid("search", None, *criteria)
+        if status != "OK" or not data or not data[0]:
             return []
-        uids = data[0].split()[-limit:]
-        out = []
-        for uid in uids:
-            status, parts = self._conn.uid("fetch", uid, "(BODY.PEEK[])")
-            if status != "OK" or not parts or not isinstance(parts[0], tuple):
-                continue
-            out.append(parse_message(uid.decode(), parts[0][1], self._scope))
-        return out
+        uids = sorted(int(u) for u in data[0].split())
+        # "n:*" always matches the newest message even when it is older than n.
+        return [u for u in uids if after is None or u > after]
 
-    def mark_seen(self, uid: str) -> None:
-        """Flag one message seen; a server that says no is a mailbox error, not success."""
+    def fetch_new(
+        self, cursors: dict[str, int], limit: int = 50
+    ) -> tuple[list[Message], dict[str, int]]:
+        """Messages newer than the cursors, oldest first, at most limit across all folders,
+        with the cursors to store once they have been processed."""
         assert self._conn is not None
-        status, data = self._conn.uid("store", uid, "+FLAGS", "(\\Seen)")
-        if status != "OK":
-            said = b" ".join(d for d in data or [] if isinstance(d, bytes)).decode(errors="replace")
-            raise RuntimeError(
-                f"server refused to mark message {uid} seen: {status} {said}".strip()
-            )
+        out: list[Message] = []
+        moved: dict[str, int] = {}
+        for folder in self.s.folders:
+            if len(out) >= limit:
+                break
+            scope = self.open_folder(folder)
+            if scope is None:
+                continue
+            uids = self._search(cursors.get(scope))
+            for uid in uids[: limit - len(out)]:
+                moved[scope] = uid
+                status, parts = self._conn.uid("fetch", str(uid), "(BODY.PEEK[])")
+                if status != "OK" or not parts or not isinstance(parts[0], tuple):
+                    continue
+                msg = parse_message(str(uid), parts[0][1], scope)
+                if self.s.watch and self.s.watch not in msg.recipients:
+                    continue  # the server's search matched loosely; not for the opt-out address
+                out.append(msg)
+            if not uids and scope not in cursors and self._uidnext > 1:
+                moved[scope] = self._uidnext - 1  # nothing recent: start from the newest
+        return out, moved
 
-    def mark_seen_all(self, uids: list[str]) -> list[str]:
-        """Flag every message, carrying on past refusals; returns one line per failure."""
-        failures = []
-        for uid in uids:
-            try:
-                self.mark_seen(uid)
-            except Exception as exc:
-                failures.append(str(exc))
-        return failures
+
+def _quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def load_cursors(conn: sqlite3.Connection) -> dict[str, int]:
+    return {r[0]: r[1] for r in conn.execute("SELECT scope, last_uid FROM mailbox_cursors")}
+
+
+def save_cursors(conn: sqlite3.Connection, moved: dict[str, int]) -> None:
+    for scope, uid in moved.items():
+        conn.execute(
+            "INSERT INTO mailbox_cursors(scope, last_uid, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(scope) DO UPDATE SET last_uid=MAX(last_uid, excluded.last_uid), "
+            "updated_at=excluded.updated_at",
+            (scope, uid, now_iso()),
+        )
+    conn.commit()
+
+
+def poll(
+    conn: sqlite3.Connection, settings: ImapSettings, limit: int = 50
+) -> tuple[list[dict], list[str]]:
+    """Read new mail, process it, then move the cursors. Returns what was done and any
+    folder problems. A run that dies before the cursors move reads the same mail again,
+    and process_messages skips what it has already recorded."""
+    with ImapInbox(settings) as box:
+        messages, moved = box.fetch_new(load_cursors(conn), limit)
+        results = process_messages(conn, messages)
+        save_cursors(conn, moved)
+        return results, box.problems
 
 
 def _verify_looking(link: str) -> bool:
@@ -318,6 +414,10 @@ def _candidates(conn: sqlite3.Connection, msg: Message, catalog: Catalog) -> lis
     tag = msg.tag
     if tag:
         row = conn.execute("SELECT * FROM requests WHERE tag=?", (tag,)).fetchone()
+        if row:
+            return [row]
+    for ref in reversed(msg.refs):  # In-Reply-To comes first, the newest References last
+        row = conn.execute("SELECT * FROM requests WHERE message_id=?", (ref,)).fetchone()
         if row:
             return [row]
     broker = catalog.by_host(msg.sender_domain)

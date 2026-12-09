@@ -1012,10 +1012,10 @@ def requests_mark(request_id: int, state: str, note: str = "") -> str:
 
 
 def inbox_poll(limit: int = 50) -> str:
-    """Read unseen mail in the opt-out mailbox (set on the Settings page), classify replies,
+    """Read new mail in the opt-out mailbox (set on the Settings page), classify replies,
     tie them to requests, follow confirmation links that point at the broker's own hosts,
     and move request states. Anything else is surfaced for you."""
-    from unlist.requests.inbox import ImapInbox, ImapSettings, process_messages
+    from unlist.requests.inbox import ImapSettings, poll
 
     try:
         settings = ImapSettings.from_env()
@@ -1025,16 +1025,12 @@ def inbox_poll(limit: int = 50) -> str:
         return "No mailbox configured: add the incoming server on the dashboard's Settings page. In a source checkout, UNLIST_IMAP_HOST (and UNLIST_SMTP_USER/PASSWORD or UNLIST_IMAP_USER/PASSWORD) in .env also work."
     conn = _conn()
     try:
-        with ImapInbox(settings) as inbox:
-            messages = inbox.fetch_unseen(limit)
-            results = process_messages(conn, messages)
-            unflagged = inbox.mark_seen_all([m.uid for m in messages])
+        results, problems = poll(conn, settings, limit)
     except Exception as exc:
         return f"Mailbox error: {exc}"
+    note = "".join(f"{p}\n" for p in problems) + ("\n" if problems else "")
     if not results:
-        return "No new messages."
-    # Processed and recorded, so they are not replayed; they only stay unread in the mailbox.
-    note = f"Could not mark {len(unflagged)} message(s) as read: {unflagged[0]}\n\n" if unflagged else ""
+        return note + "No new messages."
     return note + table(
         ["from", "subject", "class", "request", "action"],
         [
