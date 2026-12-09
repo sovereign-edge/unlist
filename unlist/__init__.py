@@ -4,4 +4,4 @@ Local only. One operator, one machine, one SQLite database under ~/.unlist.
 """
 
 __version__ = "0.1.0"
-USER_AGENT = f"unlist/{__version__} (+https://github.com/frenchtoastbig7-ux/unlist)"
+USER_AGENT = f"unlist/{__version__} (+https://github.com/sovereign-edge/unlist)"

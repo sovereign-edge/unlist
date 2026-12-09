@@ -4,7 +4,7 @@ unlist is an Edge Labs product, published by Sovereign Edge Inc.
 
 ## Reporting a vulnerability
 
-Report it privately through GitHub: on https://github.com/frenchtoastbig7-ux/unlist open the
+Report it privately through GitHub: on https://github.com/sovereign-edge/unlist open the
 **Security** tab and choose **Report a vulnerability**. Please do not open a public issue for
 a security problem, and never include real personal data in a report.
 

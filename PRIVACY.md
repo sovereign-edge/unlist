@@ -88,5 +88,5 @@ they collect (for a purchase, at least an email address to deliver the download)
 
 ## Questions
 
-Open an issue at https://github.com/frenchtoastbig7-ux/unlist/issues. Do not put personal data
+Open an issue at https://github.com/sovereign-edge/unlist/issues. Do not put personal data
 in a public issue.

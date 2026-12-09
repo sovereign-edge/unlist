@@ -93,4 +93,4 @@ with the version you are using continue to apply to it.
 TO DECIDE: governing law and venue (normally the state where Sovereign Edge Inc. is
 incorporated), the company's legal address, and a support contact address.
 
-Until then: https://github.com/frenchtoastbig7-ux/unlist/issues
+Until then: https://github.com/sovereign-edge/unlist/issues
