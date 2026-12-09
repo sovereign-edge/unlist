@@ -1,22 +1,60 @@
 {% extends "base.html" %}
 {% block body %}
-<h1>Request {{ r.id }} · {{ r.broker_id }} <span class="tag {{ r.state }}">{{ r.state }}</span></h1>
-<p>{{ r.channel }} · {{ r.basis }} · tag {{ r.tag }} · subject <a href="/subjects/{{ r.subject_id }}">{{ r.subject_id }}</a> {% if ':' not in r.broker_id and r.broker_id not in ('google-results', 'california-drop') %}· <a href="/catalog/{{ r.broker_id }}">catalog</a>{% endif %}</p>
-<p class="muted">created {{ r.created_at }}{% if r.approved_at %} · approved {{ r.approved_at }}{% endif %}{% if r.sent_at %} · sent {{ r.sent_at }}{% endif %}{% if r.deadline %} · deadline {{ r.deadline[:10] }}{% endif %}{% if r.note %} · {{ r.note }}{% endif %}</p>
-<p class="pii">To: {{ r.to_address or r.form_url or r.drop_id or '-' }}{% if listings %} · listings: {% for u in listings %}{% if u|http_url %}<a href="{{ u|http_url }}" target="_blank" rel="noreferrer">{{ u|truncate(60) }}</a>{% else %}{{ u|truncate(60) }}{% endif %} {% endfor %}{% endif %}</p>
-<p>
+<div class="eyebrow"><a href="/requests">Removal requests</a></div>
+<h1>{{ c.broker_name }} <span class="tag {{ r.state }}">{{ c.state_label }}</span></h1>
+<div class="chips">
+  <span class="chip">{{ c.channel_label }}</span>
+  <span class="chip">{{ c.basis_title }}</span>
+  {% if c.rewritten_by %}<span class="chip">written by {{ c.rewritten_by }}</span>{% endif %}
+  <span class="chip">for <a href="/subjects/{{ r.subject_id }}">{{ r.subject_id }}</a></span>
+  {% if ':' not in r.broker_id and r.broker_id not in ('google-results', 'california-drop') %}<span class="chip"><a href="/catalog/{{ r.broker_id }}">catalog entry</a></span>{% endif %}
+</div>
+{% if c.why %}<p class="why" style="color: var(--bad)">{{ c.why }}</p>{% endif %}
+
+<div class="card panel">
+<table class="kv">
+  <tr><th>To</th><td class="pii">{{ r.to_address or r.form_url or r.drop_id or '-' }}</td></tr>
+  <tr><th>About</th><td>{% if listings %}{% for u in listings %}{% if u|http_url %}<a href="{{ u|http_url }}" target="_blank" rel="noreferrer" class="pii">{{ u|truncate(70) }}</a>{% else %}<span class="pii">{{ u|truncate(70) }}</span>{% endif %}<br>{% endfor %}{% elif r.broker_id.startswith('account:') %}your {{ c.broker_name }} account{% else %}<span class="muted">no known listing; a request to a broker that may hold your data</span>{% endif %}</td></tr>
+  <tr><th>Drafted</th><td>{{ r.created_at[:10] }}{% if r.approved_at %} · approved {{ r.approved_at[:10] }}{% endif %}{% if r.sent_at %} · sent {{ r.sent_at[:10] }}{% endif %}</td></tr>
+  {% if r.deadline %}<tr><th>Answer due</th><td>{{ r.deadline[:10] }}{% if c.days_left is not none and r.state not in ('completed', 'verified_removed', 'cancelled') %} ({% if c.days_left >= 0 %}in {{ c.days_left }} day{{ '' if c.days_left == 1 else 's' }}{% else %}{{ -c.days_left }} days late{% endif %}){% endif %}</td></tr>{% endif %}
+  <tr><th>Reference</th><td class="mono small">{{ r.tag }}</td></tr>
+  {% if r.note %}<tr><th>Note</th><td>{{ r.note }}</td></tr>{% endif %}
+</table>
+<div class="controls" style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px">
 {% if r.state == 'drafted' %}<form class="inline" method="post" action="/requests/{{ r.id }}/approve"><button>Approve</button></form>{% endif %}
 {% if r.channel == 'email' and r.state == 'approved' %}<form class="inline" method="post" action="/requests/send"><input type="hidden" name="ids" value="{{ r.id }}"><button>Send now</button></form>{% endif %}
 {% if r.channel == 'form' and r.state in ('approved', 'awaiting_verification') %}<form class="inline" method="post" action="/requests/{{ r.id }}/form-open"><button>Open the form in a browser</button></form>{% endif %}
-{% if r.channel == 'mail' %}<form class="inline" method="post" action="/requests/{{ r.id }}/letter"><button class="quiet">Write PDF letter</button></form>{% endif %}
-</p>
-<form method="post" action="/requests/{{ r.id }}/state" class="row">
-  <label>set state<select name="state">{% for st in states %}<option {% if st == r.state %}selected{% endif %}>{{ st }}</option>{% endfor %}</select></label>
-  <label>note<input name="note"></label>
-  <button class="quiet">Set</button>
+{% if r.channel == 'mail' %}<form class="inline" method="post" action="/requests/{{ r.id }}/letter"><button class="quiet">Make the PDF letter</button></form>{% endif %}
+{% if r.state in ('drafted', 'approved') %}<form class="inline" method="post" action="/requests/{{ r.id }}/state" onsubmit="return confirm('Cancel this request?')"><input type="hidden" name="state" value="cancelled"><input type="hidden" name="next" value="/requests"><button class="quiet">Cancel request</button></form>{% endif %}
+</div>
+</div>
+
+{% if r.body %}
+<h2>Letter</h2>
+{% if editable %}
+<form method="post" action="/requests/{{ r.id }}/edit-letter" class="letteredit card panel">
+  <label>Subject<input name="subject_line" value="{{ r.subject_line }}" class="pii"></label>
+  <label>Letter<textarea name="body" class="pii" spellcheck="true">{{ r.body }}</textarea></label>
+  <p class="muted small">The reference {{ r.tag }} stays in the subject and the letter so replies are matched to this request.{% if r.state == 'approved' %} Saving a change puts the letter back to draft, to approve again.{% endif %}</p>
+  <button class="quiet">Save letter</button>
 </form>
-{% if r.body %}<h2>Letter</h2><p class="muted">Subject: {{ r.subject_line }}</p><pre class="pii">{{ r.body }}</pre>{% endif %}
-<h2>Events</h2>
-<div class="tablewrap"><table><tr><th>at</th><th>kind</th><th>detail</th></tr>{% for e in events %}<tr><td>{{ e.at[:16] }}</td><td>{{ e.kind }}</td><td>{{ e.detail or '' }}</td></tr>{% endfor %}</table></div>
-{% if replies %}<h2>Replies</h2><div class="tablewrap"><table><tr><th>received</th><th>from</th><th>subject</th><th>class</th><th>action</th></tr>{% for m in replies %}<tr><td>{{ (m.received_at or '')[:16] }}</td><td>{{ m.from_addr }}</td><td>{{ m.subject }}</td><td>{{ m.classification }}</td><td>{{ m.action }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% else %}
+<p class="muted">Subject: {{ r.subject_line }}</p><pre class="pii">{{ r.body }}</pre>
+{% endif %}
+{% endif %}
+
+{% if replies %}<h2>Replies</h2><div class="tablewrap"><table><tr><th>received</th><th>from</th><th>subject</th><th>what it was</th><th>what unlist did</th></tr>{% for m in replies %}<tr><td>{{ (m.received_at or '')[:16] }}</td><td class="pii">{{ m.from_addr }}</td><td>{{ m.subject }}</td><td>{{ m.classification }}</td><td>{{ m.action }}</td></tr>{% endfor %}</table></div>{% endif %}
+
+<details class="card panel">
+  <summary>History <span class="muted">{{ events|length }} event{{ '' if events|length == 1 else 's' }}</span></summary>
+  <div class="tablewrap"><table><tr><th>at</th><th>what</th><th>detail</th></tr>{% for e in events %}<tr><td>{{ e.at[:16] }}</td><td>{{ e.kind.replace('state:', '').replace('_', ' ') }}</td><td>{{ e.detail or '' }}</td></tr>{% endfor %}</table></div>
+</details>
+<details class="card panel">
+  <summary>Change the state by hand <span class="muted">when something happened outside unlist</span></summary>
+  <form method="post" action="/requests/{{ r.id }}/state" class="row">
+    <label>state<select name="state">{% for st in states %}<option value="{{ st }}" {% if st == r.state %}selected{% endif %}>{{ state_labels.get(st, st) }}</option>{% endfor %}</select></label>
+    <label>note<input name="note"></label>
+    <button class="quiet">Set</button>
+  </form>
+</details>
 {% endblock %}

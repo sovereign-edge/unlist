@@ -63,6 +63,8 @@ TOOLS: list[tuple[Callable, str]] = [
     (tools.requests_draft_blind, "Draft email deletion requests to brokers with no known listing (catalog brokers with an email address), by category, capped."),
     (tools.requests_list, "Removal requests by subject, state (or 'open') and broker."),
     (tools.requests_show, "One request in full: letter text, listings, events, replies."),
+    (tools.requests_letter_brief, "Everything needed to write one removal letter yourself: recipient, law and deadline, findings, the template letter, and how to write it."),
+    (tools.requests_write_letter, "Save your wording for a removal letter that has not gone out. It stays drafted until the operator approves it in unlist."),
     (tools.requests_approve, "Approve drafted requests by id, or 'all'. The gate before anything is sent or opened."),
     (tools.requests_send, "Send approved email requests from the opt-out mailbox; dry_run lists them instead."),
     (tools.requests_mark, "Set a request's state by hand (completed, cancelled, failed, submitted...)."),

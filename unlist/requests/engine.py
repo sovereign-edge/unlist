@@ -417,6 +417,70 @@ def draft_blind(
     return out
 
 
+LETTER_CHANNELS = ("email", "mail")
+LETTER_MAX_CHARS = 20_000
+
+
+def rewrite_letter(
+    conn: sqlite3.Connection,
+    request_id: int,
+    body: str,
+    subject_line: str | None = None,
+    *,
+    by: str = "operator",
+) -> sqlite3.Row:
+    """Replace a letter's wording before it goes out: written by Claude through the
+    connector, or edited by hand on the request page.
+
+    Only the wording changes. The recipient, broker, basis and tag are kept, the tag is
+    put back into the subject and the body if the new text dropped it (replies are tied
+    to requests by it), and a letter that was already approved goes back to drafted, so
+    nothing rewritten is ever sent without being approved again.
+    """
+    row = get(conn, request_id)
+    if row["channel"] not in LETTER_CHANNELS:
+        raise ValueError(f"request {request_id} is a {row['channel']} request; it has no letter")
+    if row["state"] not in ("drafted", "approved"):
+        raise ValueError(
+            f"request {request_id} is {row['state']}; a letter that went out cannot change"
+        )
+    body = (body or "").replace("\r\n", "\n").strip()
+    subject_line = (subject_line or row["subject_line"] or "").strip()
+    if not body:
+        raise ValueError("the letter is empty")
+    if len(body) > LETTER_MAX_CHARS:
+        raise ValueError(f"the letter is longer than {LETTER_MAX_CHARS} characters")
+    if "\x00" in body:
+        raise ValueError("the letter holds a null character")
+    if any(ch in subject_line for ch in "\r\n\x00"):
+        raise ValueError("the subject must be one line")
+    tag = row["tag"]
+    if tag not in subject_line:
+        subject_line = f"{subject_line} [{tag}]".strip()
+    if tag not in body:
+        body += f"\n\nPlease keep this reference in any reply: [{tag}]"
+    if body == (row["body"] or "").strip() and subject_line == row["subject_line"]:
+        return row
+    was = row["state"]
+    conn.execute(
+        "UPDATE requests SET body=?, subject_line=?, state='drafted', approved_at=NULL WHERE id=?",
+        (body, subject_line, request_id),
+    )
+    detail = f"by {by}" + ("; back to drafted, approve it again" if was == "approved" else "")
+    add_event(conn, request_id, "letter_rewritten", detail)
+    conn.commit()
+    AuditLog().append(
+        "request.letter",
+        request_id=request_id,
+        subject=row["subject_id"],
+        broker=row["broker_id"],
+        by=by,
+        from_state=was,
+        chars=len(body),
+    )
+    return get(conn, request_id)
+
+
 def approve(conn: sqlite3.Connection, request_ids: Iterable[int]) -> list[sqlite3.Row]:
     out = []
     now = now_iso()

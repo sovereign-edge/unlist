@@ -2,42 +2,139 @@
 {% block body %}
 <div class="eyebrow">Removal</div>
 <h1>Removal requests</h1>
-<p class="lede">Nothing is sent until you approve it. Email requests go out from your opt-out mailbox, paced to a daily cap; web forms open in a browser for you to finish.</p>
+<p class="lede">Letters to brokers asking them to delete what they hold on you. Nothing goes out until you approve it.</p>
+
+{% if subjects|length > 1 %}
 <form method="get" action="/requests" class="row">
-  <label>subject<select name="subject"><option value="">all</option>{% for s in subjects %}<option value="{{ s.id }}" {% if s.id == subject %}selected{% endif %}>{{ s.id }}</option>{% endfor %}</select></label>
-  <label>state<select name="state"><option value="">all</option>{% for st in states %}<option {% if st == state %}selected{% endif %}>{{ st }}</option>{% endfor %}</select></label>
-  <button class="quiet">Filter</button>
+  <label>for<select name="subject" onchange="this.form.submit()"><option value="">everyone</option>{% for s in subjects %}<option value="{{ s.id }}" {% if s.id == subject %}selected{% endif %}>{{ s.label }}</option>{% endfor %}</select></label>
+  <noscript><button class="quiet">Show</button></noscript>
 </form>
-<div class="tablewrap"><table>
-<tr><th>id</th><th>subject</th><th>broker</th><th>channel</th><th>basis</th><th>state</th><th>sent</th><th>deadline</th><th>tag</th></tr>
-{% for r in rows %}<tr><td><a href="/requests/{{ r.id }}">{{ r.id }}</a></td><td>{{ r.subject_id }}</td><td>{{ r.broker_id }}</td><td>{{ r.channel }}</td><td>{{ r.basis }}</td><td><span class="tag {{ r.state }}">{{ r.state }}</span></td><td>{{ (r.sent_at or '')[:10] }}</td><td>{{ (r.deadline or '')[:10] }}</td><td class="muted">{{ r.tag }}</td></tr>
-{% else %}<tr><td colspan="9" class="muted">No requests match.</td></tr>{% endfor %}
-</table></div>
-<div class="grid2">
-<div>
-<div class="card panel">
-<h2>Draft</h2>
-<form method="post" action="/requests/draft" class="row">
-  <label>subject<select name="subject">{% for s in subjects %}<option value="{{ s.id }}">{{ s.id }}</option>{% endfor %}</select></label>
-  <label>broker (blank = every broker with confirmed listings)<input name="broker"></label>
-  <label>channel<select name="channel"><option value="">from catalog</option><option>email</option><option>form</option><option>mail</option></select></label>
-  <label>basis<select name="basis"><option value="">from residency</option><option>ccpa_delete</option><option>ccpa_optout</option><option>gdpr_art17</option><option>plain</option></select></label>
-  <button class="quiet">Draft</button>
-</form>
-<form method="post" action="/requests/draft-blind" class="row">
-  <label>subject<select name="subject">{% for s in subjects %}<option value="{{ s.id }}">{{ s.id }}</option>{% endfor %}</select></label>
-  <label>category<select name="category"><option value="">any</option><option>people-search</option><option>marketing</option><option>background-check</option><option>credit</option><option>other</option></select></label>
-  <label>only CA registrants<select name="only_registry"><option value="1">yes</option><option value="0">no</option></select></label>
-  <label>limit<input name="limit" type="number" value="25" min="1" max="200"></label>
-  <button class="quiet">Draft blind requests</button>
-</form>
+{% endif %}
+
+<nav class="stagebar" aria-label="Stages">
+{% for st in stages %}<a href="#{{ st.key }}" class="stagelink {{ st.key }}{% if not st.cards %} zero{% endif %}"><b>{{ st.cards|length }}</b> {{ st.title }}</a>{% endfor %}
+</nav>
+
+{% for st in stages %}
+{% if st.cards or st.key in ('review', 'ready') %}
+<section id="{{ st.key }}" class="stage {{ st.key }}">
+  <div class="stagehead">
+    <h2>{{ st.title }} <span class="count">{{ st.cards|length }}</span></h2>
+    {% if st.key == 'review' and st.cards|length > 1 %}
+    <form method="post" action="/requests/approve-all" class="inline" onsubmit="return confirm('Approve all {{ st.cards|length }} drafts? Read them first if you have not.')"><button class="quiet">Approve all {{ st.cards|length }}</button></form>
+    {% endif %}
+    {% if st.key == 'ready' and send.count %}
+    <form method="post" action="/requests/send" class="inline"><button>Send {{ send.now }} email{{ '' if send.now == 1 else 's' }}</button></form>
+    {% endif %}
+  </div>
+  <p class="muted">{{ st.hint }}{% if st.key == 'ready' and send.count %} {{ send.note }}{% endif %}</p>
+
+  {% if not st.cards %}
+    {% if st.key == 'review' %}<p class="muted small">No drafts waiting. Get letters written below.</p>
+    {% else %}<p class="muted small">Nothing approved and waiting to go.</p>{% endif %}
+  {% endif %}
+
+  <div class="reqcards">
+  {% for c in st.cards %}
+  <article class="card reqcard {{ c.state }}">
+    <header>
+      <h3><a href="/requests/{{ c.id }}">{{ c.broker_name }}</a></h3>
+      <span class="tag {{ c.state }}">{{ c.state_label }}</span>
+    </header>
+    <div class="chips">
+      <span class="chip">{{ c.channel_label }}</span>
+      <span class="chip">{{ c.basis_title }}</span>
+      {% if c.broker_id.startswith('account:') %}<span class="chip">your account</span>{% elif c.listings %}<span class="chip"><b>{{ c.listings }}</b> listing{{ '' if c.listings == 1 else 's' }}</span>{% else %}<span class="chip">no known listing</span>{% endif %}
+      {% if c.rewritten_by %}<span class="chip">written by {{ c.rewritten_by }}</span>{% endif %}
+      {% if subjects|length > 1 %}<span class="chip">{{ c.subject_id }}</span>{% endif %}
+    </div>
+    {% if c.why %}<p class="why">{{ c.why }}</p>{% endif %}
+    {% if st.key in ('review', 'ready') and c.preview %}<p class="preview pii">{{ c.preview }}</p>{% endif %}
+    {% if st.key in ('waiting', 'needs', 'done') %}
+    <p class="muted small">
+      {% if c.sent %}Sent {{ c.sent }}{% endif %}
+      {% if c.days_left is not none and st.key != 'done' %} · {% if c.days_left >= 0 %}answer due in <b>{{ c.days_left }}</b> day{{ '' if c.days_left == 1 else 's' }} ({{ c.deadline }}){% else %}<b>{{ -c.days_left }}</b> day{{ '' if c.days_left == -1 else 's' }} past the deadline{% endif %}{% endif %}
+      {% if c.last_event %} · {{ c.last_event|truncate(90) }}{% endif %}
+    </p>
+    {% endif %}
+    <div class="controls">
+      {% if c.state == 'drafted' %}
+        <form method="post" action="/requests/{{ c.id }}/approve" class="inline"><input type="hidden" name="next" value="/requests#review"><button>Approve</button></form>
+        <a class="btnlink" href="/requests/{{ c.id }}">Read{% if c.channel in ('email', 'mail') %} or edit{% endif %}</a>
+      {% elif c.state == 'approved' and c.channel == 'form' %}
+        <form method="post" action="/requests/{{ c.id }}/form-open" class="inline"><button>Open the form</button></form>
+      {% elif c.state == 'approved' and c.channel == 'mail' %}
+        <form method="post" action="/requests/{{ c.id }}/letter" class="inline"><button>Make the PDF letter</button></form>
+      {% elif c.state == 'approved' and c.channel == 'email' %}
+        <form method="post" action="/requests/send" class="inline"><input type="hidden" name="ids" value="{{ c.id }}"><button class="quiet">Send this one</button></form>
+      {% else %}
+        <a class="btnlink" href="/requests/{{ c.id }}">Open</a>
+      {% endif %}
+      {% if c.state in ('drafted', 'approved') %}
+        <form method="post" action="/requests/{{ c.id }}/state" class="inline right" onsubmit="return confirm('Cancel the request to {{ c.broker_name|e }}?')"><input type="hidden" name="state" value="cancelled"><input type="hidden" name="next" value="/requests#{{ st.key }}"><button class="quiet">Cancel</button></form>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endfor %}
+
+<section id="draft" class="stage">
+<h2>Get letters written</h2>
+{% for src in sources %}
+<div class="actions-grid">
+  <div class="card action">
+    <h3>From {{ 'my' if sources|length == 1 else src.subject_label ~ "'s" }} confirmed listings</h3>
+    {% if src.confirmed_brokers %}
+      <p>{{ src.confirmed_brokers }} broker{{ '' if src.confirmed_brokers == 1 else 's' }} list{{ 's' if src.confirmed_brokers == 1 else '' }} you and {{ 'has' if src.confirmed_brokers == 1 else 'have' }} no request yet. One letter each, under the law where you live.</p>
+      <form method="post" action="/requests/draft" class="controls"><input type="hidden" name="subject" value="{{ src.subject_id }}"><button>Draft {{ src.confirmed_brokers }} letter{{ '' if src.confirmed_brokers == 1 else 's' }}</button></form>
+    {% elif src.candidate_listings %}
+      <p>Scans found {{ src.candidate_listings }} possible listing{{ '' if src.candidate_listings == 1 else 's' }}, but none is confirmed as you yet. Letters are written only for listings you confirm.</p>
+      <div class="controls"><a class="btnlink" href="/findings?subject={{ src.subject_id }}&status=candidate">Review listings</a></div>
+    {% elif not src.scanned %}
+      <p>No people-search scan has run yet, so there is nothing to write about. Run one first; it takes a while and opens a browser.</p>
+      <div class="controls"><a class="btnlink" href="/subjects/{{ src.subject_id }}">Scan people-search sites</a></div>
+    {% else %}
+      <p>Every confirmed listing already has a request.</p>
+    {% endif %}
+  </div>
+  <div class="card action">
+    <h3>To brokers that may hold my data</h3>
+    <p>No listing needed: a deletion request by email to every broker in the catalog that takes them, skipping any with a request already.</p>
+    <form method="post" action="/requests/draft-blind" class="controls stack">
+      <input type="hidden" name="subject" value="{{ src.subject_id }}">
+      <select name="category" aria-label="kind of broker"><option value="people-search">people-search sites</option><option value="background-check">background checks</option><option value="marketing">marketing lists</option><option value="credit">credit and finance</option><option value="">every kind</option></select>
+      <select name="only_registry" aria-label="which brokers"><option value="1">registered in California</option><option value="0">all in the catalog</option></select>
+      <label class="inlinelabel">at most <input name="limit" type="number" value="25" min="1" max="200"> letters</label>
+      <button class="quiet">Draft</button>
+    </form>
+  </div>
+  <div class="card action">
+    <h3>Have Claude write them</h3>
+    <p>With unlist added to the Claude app, ask: <i>“Rewrite my drafted unlist removal letters for each broker.”</i> Claude reads each draft, writes it to fit the broker and the law, and saves it here as a draft for you to approve.</p>
+    <p class="small">Letters Claude has written are marked “written by claude”.</p>
+  </div>
 </div>
-</div>
-<div class="card panel">
-<h2>Approve and send</h2>
-<form method="post" action="/requests/approve-all" class="row"><button>Approve every draft</button></form>
-<form method="post" action="/requests/send" class="row"><label>ids (blank = every approved email request)<input name="ids"></label><button>Send approved email requests</button></form>
-<p class="muted">Sending needs the opt-out mailbox, set in <a href="/settings#mailbox">Settings</a>. Form requests are opened from their own page; mail requests are rendered as letters there.</p>
-</div>
-</div>
+{% endfor %}
+<details class="card panel">
+  <summary>One broker, by hand <span class="muted">a specific broker, channel or law</span></summary>
+  <form method="post" action="/requests/draft" class="row">
+    {% if subjects|length > 1 %}<label>for<select name="subject">{% for s in subjects %}<option value="{{ s.id }}">{{ s.label }}</option>{% endfor %}</select></label>{% elif subjects %}<input type="hidden" name="subject" value="{{ subjects[0].id }}">{% endif %}
+    <label>broker<input name="broker" list="brokerlist" placeholder="start typing a name" required></label>
+    <datalist id="brokerlist">{% for b in brokers %}<option value="{{ b.id }}">{{ b.name }}</option>{% endfor %}</datalist>
+    <label>how<select name="channel"><option value="">as the catalog says</option><option value="email">email</option><option value="form">web form</option><option value="mail">postal letter</option></select></label>
+    <label>law<select name="basis"><option value="">from where you live</option><option value="ccpa_delete">CCPA: delete</option><option value="ccpa_optout">CCPA: opt out of sale</option><option value="gdpr_art17">GDPR: erasure</option><option value="plain">no law, a plain request</option></select></label>
+    <button class="quiet">Draft</button>
+  </form>
+</details>
+</section>
+
+{% if cancelled %}
+<details class="card panel">
+  <summary>Cancelled <span class="muted">{{ cancelled|length }}</span></summary>
+  <ul class="plain">{% for c in cancelled %}<li><a href="/requests/{{ c.id }}">{{ c.broker_name }}</a> <span class="muted small">{{ c.channel_label }} · {{ c.created }}</span></li>{% endfor %}</ul>
+</details>
+{% endif %}
 {% endblock %}

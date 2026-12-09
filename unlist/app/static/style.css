@@ -547,3 +547,54 @@ html.screen .pii:hover, html.screen .pii:focus-within { filter: none; }
   .footnote { flex-direction: column; gap: 6px; }
   .paircode b { font-size: 26px; }
 }
+
+/* removal requests: stages ---------------------------------------------------------------
+   A strip of stage counts on top, then one section per stage holding request cards. */
+
+.stagebar { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 6px; }
+.stagelink {
+  display: inline-flex; align-items: baseline; gap: 8px; padding: 6px 14px; border-radius: 99px;
+  border: 1px solid var(--line); color: var(--fg-2); font: 500 13px var(--display); letter-spacing: .02em;
+}
+.stagelink b { font: 700 17px var(--display); color: var(--fg); font-variant-numeric: tabular-nums; }
+.stagelink:hover { text-decoration: none; border-color: var(--accent); color: var(--fg); }
+.stagelink.zero { opacity: .55; }
+.stagelink.review:not(.zero) { border-color: var(--warn); } .stagelink.review:not(.zero) b { color: var(--warn); }
+.stagelink.needs:not(.zero) { border-color: var(--bad); } .stagelink.needs:not(.zero) b { color: var(--bad); }
+.stagelink.ready:not(.zero) b { color: var(--pop); }
+.stagelink.done:not(.zero) b { color: var(--ok); }
+
+.stage { margin: 30px 0 8px; scroll-margin-top: 16px; }
+.stage > h2, .stagehead h2 { display: flex; align-items: center; gap: 10px; margin: 0; }
+.stagehead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.stagehead form { margin-left: auto; }
+.stage > p.muted { margin: 4px 0 12px; }
+.stage .count { font: 600 12px var(--sans); color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 1px 9px; }
+
+.reqcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 12px; }
+.reqcard { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; }
+.reqcard header { display: flex; align-items: flex-start; gap: 10px; }
+.reqcard h3 { margin: 0; font-size: 17px; line-height: 1.25; flex: 1; }
+.reqcard h3 a { color: var(--fg); }
+.reqcard .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.reqcard .preview { margin: 2px 0 0; font-size: 13px; color: var(--fg-2); line-height: 1.5;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.reqcard .why { margin: 0; font-size: 13px; color: var(--bad); }
+.reqcard p.small { margin: 0; }
+.reqcard .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: auto; padding-top: 6px; }
+.reqcard .controls .right { margin-left: auto; }
+.stage.needs .reqcard { --edge: var(--bad); }
+.stage.review .reqcard { --edge: var(--warn); }
+
+a.btnlink {
+  display: inline-flex; align-items: center; padding: 7px 16px; border-radius: 99px;
+  font: 500 13.5px var(--display); letter-spacing: .02em; line-height: 1.2;
+  color: var(--fg); border: 1.5px solid var(--accent);
+}
+a.btnlink:hover { text-decoration: none; color: var(--accent); background: var(--accent-soft); }
+
+.letteredit textarea { width: 100%; min-height: 420px; font: 13.5px/1.55 var(--mono, ui-monospace, monospace); }
+.letteredit input[name=subject_line] { width: 100%; }
+.action form.stack select { flex: 1 1 100%; }
+.action .inlinelabel { display: inline-flex; align-items: center; gap: 8px; flex: 1 1 auto; color: var(--muted); font-size: 13px; }
+.action .inlinelabel input { width: 74px; flex: none; min-width: 0; }

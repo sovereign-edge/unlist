@@ -788,7 +788,11 @@ def requests_draft(
     except (ConsentError, KeyError, ValueError) as exc:
         return f"Not drafted: {exc}"
     if not rows:
-        return "Nothing to draft: no confirmed or reappeared findings without an open request."
+        return (
+            "Nothing to draft: no confirmed or reappeared findings without an open request. "
+            "Run a broker scan and confirm the listings that are the subject's, or use "
+            "requests_draft_blind to write to brokers without a known listing."
+        )
     out = [
         f"Drafted {len(rows)} request(s). Read each with requests_show, then requests_approve the ids you want sent.",
         "",
@@ -894,6 +898,83 @@ def requests_show(request_id: int) -> str:
     if r["body"]:
         lines += ["", f"Subject: {r['subject_line']}", "", "```", r["body"].rstrip(), "```"]
     return "\n".join(lines)
+
+
+def requests_letter_brief(request_id: int) -> str:
+    """Everything needed to write one removal letter yourself: who it goes to, the law it
+    rests on and its deadline, what was found, and the template letter as it stands. Write
+    the letter, then save it with requests_write_letter. The operator approves it in unlist
+    before anything is sent."""
+    from unlist.catalog import load_catalog
+    from unlist.requests.basis import all_bases
+    from unlist.requests.engine import LETTER_CHANNELS, get
+
+    conn = _conn()
+    try:
+        r = get(conn, request_id)
+    except KeyError as exc:
+        return str(exc)
+    if r["channel"] not in LETTER_CHANNELS:
+        return f"Request {request_id} is a {r['channel']} request; it has no letter to write."
+    if r["state"] not in ("drafted", "approved"):
+        return f"Request {request_id} is {r['state']}; its letter can no longer change."
+    catalog = load_catalog()
+    broker = catalog.get(r["broker_id"]) if r["broker_id"] in catalog else None
+    basis = all_bases().get(r["basis"])
+    listings = json.loads(r["listings_json"] or "[]")
+    lines = [
+        f"# Letter for request {r['id']}",
+        "",
+        f"- Recipient: {broker.name if broker else r['broker_id']}"
+        + (f" ({broker.category})" if broker else "")
+        + f", {r['to_address'] or 'postal letter'}",
+    ]
+    if broker and broker.hosts:
+        lines.append(f"- Sites: {', '.join(broker.hosts[:5])}")
+    if basis:
+        unit = "business days" if basis.unit == "business_days" else "days"
+        lines.append(f"- Basis: {basis.title}; {basis.cite}; answer due within {basis.window} {unit}")
+    lines.append(
+        "- What was found: "
+        + (", ".join(listings) if listings else "nothing specific (a request sent to a broker that may hold the data)")
+    )
+    if broker and broker.notes:
+        lines.append(f"- Catalog notes: {broker.notes[:400]}")
+    lines += [
+        f"- Reference tag: [{r['tag']}] (kept in the subject and the letter; replies are matched by it)",
+        "",
+        "How to write it:",
+        "- Keep every fact from the template: the person's name and the identifiers listed there, the reply address, the legal citation. Add nothing about the person that is not in it.",
+        "- Fit it to this recipient and what was found: name the listings, the right law and its deadline. Firm, plain and short.",
+        "- Never offer government ID, a photo or a signature, and do not invent case numbers or prior contact.",
+        "- Save with requests_write_letter(request_id, body, subject_line). An approved letter goes back to drafted.",
+        "",
+        "The template letter now:",
+        "",
+        f"Subject: {r['subject_line']}",
+        "",
+        "```",
+        (r["body"] or "").rstrip(),
+        "```",
+    ]
+    return "\n".join(lines)
+
+
+def requests_write_letter(request_id: int, body: str, subject_line: str = "") -> str:
+    """Save new wording for a removal letter that has not gone out (email or postal). The
+    recipient, law and tag stay as drafted; the tag is put back if missing. The request is
+    left drafted, so the operator reads and approves it in unlist before it is sent."""
+    from unlist.requests.engine import rewrite_letter
+
+    conn = _conn()
+    try:
+        r = rewrite_letter(conn, request_id, body, subject_line or None, by="claude")
+    except (KeyError, ValueError) as exc:
+        return f"Not saved: {exc}"
+    return (
+        f"Saved the letter for request {r['id']} ({r['broker_id']}); it is drafted and waits "
+        f"for approval in unlist. Subject: {r['subject_line']}"
+    )
 
 
 def requests_approve(request_ids: str) -> str:

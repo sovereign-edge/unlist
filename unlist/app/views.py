@@ -99,8 +99,9 @@ def render(request: Request, name: str, **ctx) -> HTMLResponse:
 def back(url: str, msg: str = "") -> RedirectResponse:
     from urllib.parse import quote
 
-    sep = "&" if "?" in url else "?"
-    target = f"{url}{sep}msg={quote(msg)}" if msg else url
+    path, hash_, frag = url.partition("#")  # the message goes in the query, before any #anchor
+    sep = "&" if "?" in path else "?"
+    target = f"{path}{sep}msg={quote(msg)}{hash_}{frag}" if msg else url
     return RedirectResponse(target, status_code=303)
 
 
@@ -544,19 +545,41 @@ def evidence_raw(cid: int):
 # requests ---------------------------------------------------------------------------
 
 
+def _local(next_url: str, default: str) -> str:
+    """A redirect target inside this app, never another site."""
+    if next_url.startswith("/") and not next_url.startswith(("//", "/\\")):
+        return next_url
+    return default
+
+
 @router.get("/requests", response_class=HTMLResponse)
 def requests_list(request: Request, subject: str = "", state: str = ""):
+    from unlist.app import requests_page as RP
+    from unlist.catalog import load_catalog
+
     c = conn()
-    rows = engine.list_for(c, subject or None, state or None)
-    subjects = SubjectRepo(c).list()
+    stages, cancelled = RP.stages(c, subject or None)
+    plan = engine.plan_send(c)
+    count = len(plan.send) + len(plan.held)
+    held = len(plan.held)
+    note = (
+        f"Up to {plan.cap} a day so the mailbox is not flagged; "
+        + (f"{held} will wait for a later day." if held else f"{plan.room} more can go today.")
+    )
+    sources = [s for s in RP.draft_sources(c) if not subject or s.subject_id == subject]
+    brokers = sorted(
+        (b for b in load_catalog() if b.status == "active"), key=lambda b: b.name.lower()
+    )
     return render(
         request,
         "requests.html",
-        rows=rows,
-        subjects=subjects,
+        stages=stages,
+        cancelled=cancelled,
+        subjects=SubjectRepo(c).list(),
         subject=subject,
-        state=state,
-        states=("open", *engine.STATES),
+        send={"count": count, "now": len(plan.send), "note": note},
+        sources=sources,
+        brokers=brokers,
     )
 
 
@@ -572,14 +595,21 @@ def request_show(request: Request, rid: int):
         "SELECT * FROM inbox_messages WHERE request_id=? ORDER BY id", (rid,)
     ).fetchall()
     listings = json.loads(r["listings_json"] or "[]")
+    from unlist.app import requests_page as RP
+    from unlist.catalog import load_catalog
+    from unlist.core.timeutil import today
+
     return render(
         request,
         "request.html",
         r=r,
+        c=RP.card(c, r, load_catalog(), today()),
         events=events,
         replies=replies,
         listings=listings,
         states=engine.STATES,
+        state_labels=RP.STATE_LABELS,
+        editable=r["channel"] in engine.LETTER_CHANNELS and r["state"] in ("drafted", "approved"),
     )
 
 
@@ -611,9 +641,12 @@ def requests_draft(
     except (ConsentError, KeyError, ValueError) as exc:
         return back("/requests", f"Not drafted: {exc}")
     if not rows:
-        return back("/requests", "Nothing to draft: no confirmed findings without an open request.")
+        return back(
+            "/requests#draft",
+            "Nothing to draft: no confirmed listings without a request. See below for why.",
+        )
     return back(
-        "/requests?state=drafted", f"Drafted {len(rows)} request(s). Read and approve them."
+        "/requests#review", f"Drafted {len(rows)} letter(s). Read and approve them."
     )
 
 
@@ -637,13 +670,16 @@ def requests_draft_blind(
         )
     except (ConsentError, KeyError, ValueError) as exc:
         return back("/requests", f"Not drafted: {exc}")
-    return back("/requests?state=drafted", f"Drafted {len(rows)} blind request(s).")
+    if not rows:
+        return back("/requests#draft", "Nothing to draft: every matching broker has a request.")
+    return back("/requests#review", f"Drafted {len(rows)} letter(s). Read and approve them.")
 
 
 @router.post("/requests/{rid}/approve")
 def request_approve(request: Request, rid: int, next: str = Form("")):
     rows = engine.approve(conn(), [rid])
-    return back(next or f"/requests/{rid}", "Approved." if rows else "Not approved (not a draft).")
+    msg = "Approved." if rows else "Not approved (not a draft)."
+    return back(_local(next, f"/requests/{rid}"), msg)
 
 
 @router.post("/requests/approve-all")
@@ -651,11 +687,13 @@ def requests_approve_all(request: Request):
     c = conn()
     ids = [r["id"] for r in engine.list_for(c, None, "drafted")]
     rows = engine.approve(c, ids)
-    return back("/requests?state=approved", f"Approved {len(rows)} request(s).")
+    return back("/requests#ready", f"Approved {len(rows)} request(s).")
 
 
 @router.post("/requests/{rid}/state")
-def request_state(request: Request, rid: int, state: str = Form(...), note: str = Form("")):
+def request_state(
+    request: Request, rid: int, state: str = Form(...), note: str = Form(""), next: str = Form("")
+):
     c = conn()
     try:
         if state in ("sent", "submitted") and not engine.get(c, rid)["sent_at"]:
@@ -664,7 +702,8 @@ def request_state(request: Request, rid: int, state: str = Form(...), note: str 
             engine.set_state(c, rid, state, note or None)
     except (KeyError, ValueError) as exc:
         return back(f"/requests/{rid}", str(exc))
-    return back(f"/requests/{rid}", f"Now {state}.")
+    label = {"cancelled": "Cancelled."}.get(state, f"Now {state}.")
+    return back(_local(next, f"/requests/{rid}"), label)
 
 
 @router.post("/requests/send")
@@ -710,6 +749,19 @@ def request_form_open(request: Request, rid: int):
         f"/requests/{rid}",
         f"Browser opened (helper pid {pid}). Finish the form there and close the window.",
     )
+
+
+@router.post("/requests/{rid}/edit-letter")
+def request_edit_letter(
+    request: Request, rid: int, subject_line: str = Form(""), body: str = Form(...)
+):
+    try:
+        r = engine.rewrite_letter(conn(), rid, body, subject_line or None, by="you")
+    except KeyError:
+        return back("/requests", "no such request")
+    except ValueError as exc:
+        return back(f"/requests/{rid}", f"Not saved: {exc}")
+    return back(f"/requests/{rid}", f"Saved. The letter is {r['state']}; approve it to send.")
 
 
 @router.post("/requests/{rid}/letter")
