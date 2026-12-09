@@ -62,7 +62,7 @@ fun SettingsScreen(model: AppModel, onScreenshots: (Boolean) -> Unit) {
             Fact("Paired with", model.host)
             Fact("Known there as", model.device)
             Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = { confirmUnpair = true }) { Text("Unpair this device", color = MaterialTheme.colorScheme.error) }
+            OutlinedButton(onClick = { confirmUnpair = true }, shape = KeyShape) { Text("Unpair this device", color = MaterialTheme.colorScheme.error) }
         }
 
         Panel {

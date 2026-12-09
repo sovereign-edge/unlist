@@ -131,7 +131,7 @@ fun ErrorText(message: String?) {
 
 @Composable
 fun BigButton(label: String, busy: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick = onClick, enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+    Button(onClick = onClick, enabled = enabled && !busy, shape = KeyShape, modifier = Modifier.fillMaxWidth().height(52.dp)) {
         if (busy) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurface)
         } else {

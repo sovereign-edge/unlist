@@ -49,7 +49,7 @@ object Alerts {
         val open = PendingIntent.getActivity(ctx, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(0xFF0B7285.toInt())
+            .setColor(0xFF0E7373.toInt())
             .setContentTitle(title)
             .setContentText(if (lines.size == 1) "Open unlist to look." else lines.joinToString(", "))
             .setContentIntent(open)

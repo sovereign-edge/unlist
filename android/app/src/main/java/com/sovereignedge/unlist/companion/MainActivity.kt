@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
         // this launch goes straight to the dashboard, which is about to set that cookie itself.
         if (model.screen !is Screen.Dashboard) window.decorView.post { forgetWebCookies() }
         setContent {
-            UnlistTheme {
+            UnlistTheme(day = false) { // the night console; a day switch is not wired up yet
                 AppRoot(model, onScreenshots = { on -> Store.setScreenshots(this, on); applyScreenshotRule() })
             }
         }

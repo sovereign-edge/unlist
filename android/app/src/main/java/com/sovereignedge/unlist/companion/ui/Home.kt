@@ -35,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -49,6 +48,8 @@ import com.sovereignedge.unlist.companion.Tile
 import com.sovereignedge.unlist.companion.bandLevel
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** The native summary: a score per person, the counts, and the way into the dashboard. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -129,18 +130,35 @@ private fun SubjectCard(subject: Subject, onClick: () -> Unit) {
     }
 }
 
+/** The score as a dosimeter face: a 270 degree arc, ten divisions inside it, a bead at the reading. */
 @Composable
 private fun ScoreRing(score: Int, color: Color) {
     val track = MaterialTheme.colorScheme.outlineVariant
-    Box(Modifier.size(84.dp).semantics { contentDescription = "Exposure score $score out of 100" }, contentAlignment = Alignment.Center) {
+    val tick = MaterialTheme.colorScheme.outline
+    val face = MaterialTheme.colorScheme.surface
+    Box(Modifier.size(88.dp).semantics { contentDescription = "Exposure score $score out of 100" }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val w = 8.dp.toPx()
             val at = Offset(w / 2, w / 2)
             val box = Size(size.width - w, size.height - w)
-            drawArc(track, 0f, 360f, false, at, box, style = Stroke(w))
-            if (score > 0) drawArc(color, -90f, 360f * score / 100f, false, at, box, style = Stroke(w, cap = StrokeCap.Round))
+            val sweep = 270f * score / 100f
+            drawArc(track, 135f, 270f, false, at, box, style = Stroke(w))
+            if (score > 0) drawArc(color, 135f, sweep, false, at, box, style = Stroke(w))
+            val outer = size.minDimension / 2 - w - 3.dp.toPx()
+            val inner = outer - 4.dp.toPx()
+            for (i in 0..10) {
+                val a = Math.toRadians(135.0 + 27.0 * i)
+                val dx = cos(a).toFloat()
+                val dy = sin(a).toFloat()
+                drawLine(tick, Offset(center.x + inner * dx, center.y + inner * dy), Offset(center.x + outer * dx, center.y + outer * dy), strokeWidth = 1.5.dp.toPx())
+            }
+            val r = size.minDimension / 2 - w / 2
+            val a = Math.toRadians(135.0 + sweep)
+            val bead = Offset(center.x + r * cos(a).toFloat(), center.y + r * sin(a).toFloat())
+            drawCircle(face, 4.5.dp.toPx(), bead)
+            drawCircle(color, 4.5.dp.toPx(), bead, style = Stroke(3.dp.toPx()))
         }
-        Text("$score", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        Text("$score", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -148,10 +166,11 @@ private fun ScoreRing(score: Int, color: Color) {
 private fun CountTile(tile: Tile, value: Int, modifier: Modifier, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     // One accent for "yours to act on"; a status dot for the three that are a verdict.
+    val console = LocalConsole.current
     val dot = when (tile) {
-        Tile.Overdue -> Bad
-        Tile.Reappeared -> Warn
-        Tile.Removed -> Ok
+        Tile.Overdue -> console.bad
+        Tile.Reappeared -> console.warn
+        Tile.Removed -> console.ok
         else -> null
     }
     val number = when {
@@ -186,7 +205,7 @@ private fun AlertsOffer(model: AppModel) {
         )
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             TextButton(onClick = { model.setAlertsOn(false) }) { Text("Not now") }
-            OutlinedButton(onClick = { if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else model.setAlertsOn(true) }) { Text("Turn on alerts") }
+            OutlinedButton(shape = KeyShape, onClick = { if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else model.setAlertsOn(true) }) { Text("Turn on alerts") }
         }
     }
 }

@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>{% block title %}unlist{% endblock %}</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230c8599'/%3E%3Cpath d='M9 10.5h14M9 22.5h9' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' opacity='.6'/%3E%3Crect x='8' y='14' width='16' height='5' rx='1.4' fill='%230a1214'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%232fb3a8'/%3E%3Cpath d='M16 5v22M6.5 9.5l19 13M25.5 9.5l-19 13' stroke='%23fdf6e3' stroke-width='1.8' stroke-linecap='round'/%3E%3Cg fill='%23f2c14e'%3E%3Ccircle cx='16' cy='5' r='1.7'/%3E%3Ccircle cx='16' cy='27' r='1.7'/%3E%3Ccircle cx='6.5' cy='9.5' r='1.7'/%3E%3Ccircle cx='25.5' cy='22.5' r='1.7'/%3E%3Ccircle cx='25.5' cy='9.5' r='1.7'/%3E%3Ccircle cx='6.5' cy='22.5' r='1.7'/%3E%3C/g%3E%3Crect x='5.5' y='13' width='21' height='6' rx='1.6' fill='%23162022'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css?v={{ css_v }}">
-<script>try { if (localStorage.getItem("unlist.screen") === "1") document.documentElement.classList.add("screen"); } catch (e) {}</script>
+<script>try { if (localStorage.getItem("unlist.screen") === "1") document.documentElement.classList.add("screen"); if (localStorage.getItem("unlist.look") === "day") document.documentElement.classList.add("day"); } catch (e) {}</script>
 {% block head %}{% endblock %}
 </head>
 <body>
@@ -37,6 +37,7 @@
   </nav>
   <div class="side-foot">
     <button type="button" class="screen-toggle" id="screen-toggle" aria-pressed="false" title="Blur names, emails, phone numbers and addresses; hover to read one">{{ icon('eyeoff') }}<span class="label">Privacy screen</span><span class="sw"></span></button>
+    <button type="button" class="screen-toggle" id="day-toggle" aria-pressed="false" title="Switch between the night look and the day look">{{ icon('sun') }}<span class="label">Day look</span><span class="sw"></span></button>
     <div class="localbadge">{{ icon('lock') }}<span>{% if is_remote %}Private link{% if remote_device %} from <span class="pii">{{ remote_device }}</span>{% endif %}. Your data stays on your own computer.{% else %}Local only. Your data is stored on this machine.{% endif %} v{{ version }} · An {{ product_line }} product</span></div>
   </div>
 </aside>
@@ -46,14 +47,19 @@
 </main>
 <script>
 (function () {
-  var root = document.documentElement, btn = document.getElementById("screen-toggle");
-  function sync() { btn.setAttribute("aria-pressed", root.classList.contains("screen") ? "true" : "false"); }
-  btn.addEventListener("click", function () {
-    var on = root.classList.toggle("screen");
-    try { localStorage.setItem("unlist.screen", on ? "1" : "0"); } catch (e) {}
+  var root = document.documentElement;
+  function wire(id, cls, key, on, off) {
+    var btn = document.getElementById(id);
+    function sync() { btn.setAttribute("aria-pressed", root.classList.contains(cls) ? "true" : "false"); }
+    btn.addEventListener("click", function () {
+      var set = root.classList.toggle(cls);
+      try { localStorage.setItem(key, set ? on : off); } catch (e) {}
+      sync();
+    });
     sync();
-  });
-  sync();
+  }
+  wire("screen-toggle", "screen", "unlist.screen", "1", "0");
+  wire("day-toggle", "day", "unlist.look", "day", "night");
 })();
 </script>
 </body>

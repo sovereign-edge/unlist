@@ -207,7 +207,7 @@ _PAGE = """<!doctype html>
 </div></main></body></html>"""
 
 _PAIR_FORM = """<p class="lede">This is someone's own copy of unlist. To use it from this device,
-enter the pairing code shown on the computer: <b>Settings</b>, <b>Remote access</b>,
+enter the pairing code shown on the computer: <b>Settings</b>, <b>Paired devices</b>,
 <b>Pair a device</b>.</p>
 {error}
 <form method="post" action="/pair" autocomplete="off">

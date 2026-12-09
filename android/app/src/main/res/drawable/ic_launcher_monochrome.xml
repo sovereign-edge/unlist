@@ -2,10 +2,10 @@
 <!-- The mark in one colour, for themed icons. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.62"
-        android:pathData="M38.25,39.15 H69.75 A2.475,2.475 0 0 1 72.225,41.625 V41.625 A2.475,2.475 0 0 1 69.75,44.1 H38.25 A2.475,2.475 0 0 1 35.775,41.625 V41.625 A2.475,2.475 0 0 1 38.25,39.15 Z" />
-    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.62"
-        android:pathData="M38.25,66.15 H58.5 A2.475,2.475 0 0 1 60.975,68.625 V68.625 A2.475,2.475 0 0 1 58.5,71.1 H38.25 A2.475,2.475 0 0 1 35.775,68.625 V68.625 A2.475,2.475 0 0 1 38.25,66.15 Z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="4.05" android:strokeLineCap="round" android:strokeAlpha="0.7"
+        android:pathData="M54,29.25 L54,78.75 M32.625,39.375 L75.375,68.625 M75.375,39.375 L32.625,68.625" />
     <path android:fillColor="#FFFFFFFF"
-        android:pathData="M39.15,49.5 H68.85 A3.15,3.15 0 0 1 72,52.65 V57.6 A3.15,3.15 0 0 1 68.85,60.75 H39.15 A3.15,3.15 0 0 1 36,57.6 V52.65 A3.15,3.15 0 0 1 39.15,49.5 Z" />
+        android:pathData="M50.175,29.25 a3.825,3.825 0 1 0 7.65,0 a3.825,3.825 0 1 0 -7.65,0 Z M50.175,78.75 a3.825,3.825 0 1 0 7.65,0 a3.825,3.825 0 1 0 -7.65,0 Z M28.8,39.375 a3.825,3.825 0 1 0 7.65,0 a3.825,3.825 0 1 0 -7.65,0 Z M71.55,68.625 a3.825,3.825 0 1 0 7.65,0 a3.825,3.825 0 1 0 -7.65,0 Z M71.55,39.375 a3.825,3.825 0 1 0 7.65,0 a3.825,3.825 0 1 0 -7.65,0 Z M28.8,68.625 a3.825,3.825 0 1 0 7.65,0 a3.825,3.825 0 1 0 -7.65,0 Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M33.975,47.25 H74.025 A3.6,3.6 0 0 1 77.625,50.85 V57.15 A3.6,3.6 0 0 1 74.025,60.75 H33.975 A3.6,3.6 0 0 1 30.375,57.15 V50.85 A3.6,3.6 0 0 1 33.975,47.25 Z" />
 </vector>

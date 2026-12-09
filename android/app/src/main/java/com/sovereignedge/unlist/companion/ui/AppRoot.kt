@@ -41,7 +41,7 @@ fun AppRoot(model: AppModel, onScreenshots: (Boolean) -> Unit) {
 /** The one container the screens are built from: a card on the page, hairline border, no shadow. */
 @Composable
 fun Panel(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
     val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     val body: @Composable () -> Unit = { Column(Modifier.padding(16.dp), content = content) }
     if (onClick != null) {
